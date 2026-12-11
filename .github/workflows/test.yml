@@ -3,6 +3,12 @@ name: test
 on:
   push:
   pull_request:
+  # Drift can be introduced on either side. A push to THIS repo triggers the
+  # check; a push to the upstream repo does not. The daily run closes that gap —
+  # worst case a divergence is caught within 24h instead of never.
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
 
 jobs:
   test:
