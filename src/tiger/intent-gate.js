@@ -12,6 +12,22 @@
  *
  * This gate is intentionally deterministic. It runs before Pro, so Pro is not
  * the only thing deciding whether a request is an answer or a task.
+ *
+ * ---
+ * MIRROR NOTICE — this is a vendored copy, not a dependency.
+ *
+ *   upstream : https://github.com/chickenboy-jyc/agent-intent-gate
+ *   synced at: 2026-12-11  (upstream commit 42f0171 + GAP-3)
+ *   why copy : upstream is CommonJS, this package is ESM. Publishing and
+ *              maintaining a dual-format package for a single-author project
+ *              costs more than it saves.
+ *
+ * The copy is allowed to exist. Silent divergence is not.
+ * `npm run mirror-check` replays the same probe corpus against both
+ * implementations and fails if any verdict differs. Drift becomes a red
+ * check instead of a latent bug.
+ *
+ * Do not fix a gate bug in only one place.
  */
 
 export const MODE = Object.freeze({
@@ -19,6 +35,18 @@ export const MODE = Object.freeze({
   DIAGNOSE: 'DIAGNOSE',
   PLAN: 'PLAN',
   EXECUTE: 'EXECUTE',
+  /**
+   * Fallback bucket: nothing matched.
+   *
+   * ⚠️ This is NOT EXECUTE. The previous version returned EXECUTE here, so
+   * "不用了" / "有没有 Word 文件" / "" all received execution rights — a gate
+   * whose default is open is not a gate.
+   *
+   * Not a hard fail-closed either: degrade to read-only + meta tools, block
+   * producers, and ask for clarification. Blocking everything would kill
+   * legit instructions the rules simply didn't match.
+   */
+  UNKNOWN: 'UNKNOWN',
 });
 
 const AUTHORIZED_MODES = new Set([MODE.EXECUTE]);
@@ -42,18 +70,37 @@ export function isSkillAllowed(skillName, mode) {
   if (isExecutionAuthorized(mode)) return { allowed: true, reason: 'authorized' };
   if (META_TOOLS.has(name)) return { allowed: true, reason: 'meta-tool' };
   if (READONLY_SKILLS.has(name)) return { allowed: true, reason: 'readonly' };
+  // GAP-3: distinguish "didn't understand" from "user said stop" —
+  // the caller must ask different questions for each.
+  if (mode === MODE.UNKNOWN) return { allowed: false, reason: 'needs-clarification' };
   return { allowed: false, reason: 'needs-authorization' };
 }
 
 const NO_EXEC_PATTERNS = [
-  /(?:先别|不要|别|不用|无需|不必)(?:去)?(?:动手|改|做|写|执行|部署|动|生成)/,
+  /**
+   * GAP-1: the verb list must cover **save verbs**.
+   * The old list was 动手/改/做/写/执行/部署/动/生成, so "不要存成 Word 文件"
+   * slipped past the negation check and was then caught by ARTIFACT_SAVE_RE —
+   * reading a refusal as an instruction, the worst failure mode for this gate.
+   *
+   * Bare 「转」 is deliberately excluded: "不要转人工" means keep going, not stop.
+   * Only the save-shaped forms 转成 / 转为 are included.
+   */
+  new RegExp(
+    '(?:先别|不要|别|不用|无需|不必)(?:去)?(?:' +
+      '保存成|保存为|保存到|另存为|另存|导出成|导出为|导出到|' +
+      '整理成|输出成|输出为|输出到|转成|转为|写入|写成|做成|' +
+      '存成|存为|存到|保存|导出|存|' +
+      '动手|改|做|写|执行|部署|动|生成' +
+      ')',
+  ),
   /(?:只|先)(?:回答我|告诉我|说说|讲讲)/,
 ];
 const EXEC_PATTERNS = [
   /(?:帮我|给我|替我|麻烦你?|请你?)(?:做|写|生成|改|修|导出|存|保存|整理|建|搭|跑|执行|部署)/,
   /(?:执行|开始做|动手|去做|搞定|改好|修好|完成它)/,
 ];
-const TRUE_INQUIRY_RE = /(为什么|为何|什么|啥|怎么|如何|怎样|哪里|哪个|哪一|是不是|是否|算不算|对不对|有没|要不要)/;
+const TRUE_INQUIRY_RE = /(为什么|为何|什么|啥|怎么|如何|怎样|哪里|哪个|哪一|是不是|是否|算不算|对不对|有没|要不要|能不能|能不能够|可不可以|会不会)/;
 const DIAGNOSE_PATTERNS = [
   /(查一下|查下|排查|诊断|定位|分析|看一下|看看)/,
   /(为什么|原因|怎么造成|什么导致的)/,
@@ -78,7 +125,9 @@ export const ARTIFACT_SAVE_RE = new RegExp(SAVE_VERB_RE.source + '[^。！？?]{
  */
 export function classifyIntent(userText) {
   const text = String(userText == null ? '' : userText).trim();
-  if (!text) return { mode: MODE.EXECUTE, reason: 'empty-input', signals: [] };
+  // GAP-3: an empty turn granting execution rights is the most absurd failure
+  // mode for this kind of gate — saying nothing means "you may act"?
+  if (!text) return { mode: MODE.UNKNOWN, reason: 'empty-input', signals: [] };
 
   if (NO_EXEC_PATTERNS.some((re) => re.test(text))) {
     const diag = DIAGNOSE_PATTERNS.some((re) => re.test(text));
@@ -102,9 +151,16 @@ export function classifyIntent(userText) {
   if (QUESTION_PATTERNS.some((re) => re.test(text))) {
     return { mode: MODE.QUESTION, reason: 'question', signals: [] };
   }
-  return { mode: MODE.EXECUTE, reason: 'default-execute', signals: [] };
+  // GAP-3: UNKNOWN, not EXECUTE. Previously the fallback granted execution
+  // rights to anything the rules didn't match. A gate defaults to closed.
+  return { mode: MODE.UNKNOWN, reason: 'fallback-unknown', signals: [] };
 }
 
+/**
+ * Reasons that count as **evidence** of authorization.
+ * `fallback-unknown` / `empty-input` are deliberately excluded: they mean
+ * "nothing matched", not "the user told me to".
+ */
 const DELIVERY_AUTH_REASONS = new Set(['explicit-execute', 'artifact-save']);
 const CREATION_QUANTIFIER_RE = /(?:写|生成|制作|做|画|创建|新建|搭建|出|整理|输出)(?:一个|一份|一张|一套|一篇|一版|个|份|张|套|篇|版)/;
 const IMPERATIVE_YIXIA_RE = /(?:跑|试|执行|调|改|弄|搞|处理|做|写|生成|画|建|搭|装|部署|上传|打包)(?:一下|下)/;
@@ -136,12 +192,24 @@ export function isAffirmative(text) {
 
 /**
  * Is this turn allowed to create a new artifact?
- * `default-execute` is deliberately not authorized: it means "nothing matched".
+ * `fallback-unknown` is deliberately not authorized: it means "nothing matched".
+ *
+ * GAP-2: a refusal must be honored before an affirmation.
+ * "可以，但不要生成文件" is classified as explicit-no-execute by the intent gate,
+ * yet `isAffirmative` below would wave it through because it starts with 可以 —
+ * two gates reading two different facts and contradicting each other.
+ * This is the same root cause as the intent/delivery deadlock, just reversed.
+ * Refusal first. No exceptions.
  */
 export function isDeliveryAuthorized(userText) {
   const text = String(userText == null ? '' : userText);
   if (!text.trim()) return { ok: false, reason: 'empty-input' };
   const intent = classifyIntent(text);
+
+  if (intent.reason === 'explicit-no-execute') {
+    return { ok: false, reason: 'explicit-no-execute' };
+  }
+
   if (DELIVERY_AUTH_REASONS.has(intent.reason)) return { ok: true, reason: intent.reason };
   if (isAffirmative(text)) return { ok: true, reason: 'affirmative' };
   if (CREATION_QUANTIFIER_RE.test(text)) return { ok: true, reason: 'creation-with-quantifier' };

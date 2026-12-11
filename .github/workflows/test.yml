@@ -18,3 +18,28 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm test
       - run: npm run gates
+
+  # The gate in src/tiger/intent-gate.js is a vendored copy of the sibling repo
+  # agent-intent-gate (CJS vs ESM — see the MIRROR NOTICE in that file).
+  # A copy may exist. Silent divergence may not. This job replays the same
+  # probe corpus against both and fails if any verdict differs.
+  mirror-drift:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout this repo
+        uses: actions/checkout@v4
+        with:
+          path: panyiqi-claw
+      - name: Checkout upstream gate
+        uses: actions/checkout@v4
+        with:
+          repository: chickenboy-jyc/agent-intent-gate
+          path: agent-intent-gate
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compare gate behaviour
+        working-directory: panyiqi-claw
+        # mirror-check exits 99 when upstream is missing and 1 on drift.
+        # Both are failures — "couldn't check" is never a pass.
+        run: MIRROR_UPSTREAM=../agent-intent-gate npm run mirror-check

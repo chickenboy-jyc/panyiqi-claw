@@ -92,9 +92,10 @@ npm run gates   # 跑 examples/chain.txt，给出 passed / failed / incomplete �
 ## 快速开始
 
 ```bash
-npm test        # 虎式状态机 + 门禁工具
-npm run demo    # 离线 demo：不联网、不调模型
-npm run gates   # 门禁链
+npm test              # 虎式状态机 + 门禁工具
+npm run demo          # 离线 demo：不联网、不调模型
+npm run gates         # 门禁链
+npm run mirror-check  # 与上游 agent-intent-gate 比对行为（0/1/99）
 ```
 
 ## 接入真实模型
@@ -123,6 +124,20 @@ npm run gates   # 门禁链
 - 意图门已补回，但**不含** Electron 主进程 / 渲染层、DSH / 工具协议 / MCP 桥、业务数据库与更新服务。
 - `machineGate` 只保留接口和一个 mock；生产实现接真实编译、类型检查、文件系统检查。
 - 强项是「已知问题、需要确定性修复、必须防回归」的最后一公里，不是整体碾压通用基建。
+
+### 意图门是 vendored 副本，不是依赖
+
+`src/tiger/intent-gate.js` 是 [`agent-intent-gate`](https://github.com/chickenboy-jyc/agent-intent-gate) 的**复制**（上游 CommonJS，本包 ESM，为单人项目发双格式包不划算）。
+
+**副本可以存在，静默漂移不行。** `npm run mirror-check` 用 40 条探针把两份实现跑一遍，比对 `mode` / `reason` / 每个技能的门禁结论 / 交付授权，任何一条不一致就红。
+
+```bash
+npm run mirror-check   # 0 = 一致；1 = 漂移；99 = 上游缺失（不是通过）
+```
+
+CI 里有独立的 `mirror-drift` job：会把上游仓库 checkout 到同级目录再比。**退出码 99 也算失败——「没跑到」从来不算「通过」。**
+
+上游现在的对抗用例集在 `agent-intent-gate/test/adversarial.test.js`，五个 fail-open 洞（否定句被当授权、两道门打架、兜底 fail-open、文档与代码不一致、镜像漂移）都已修完并转成常驻守卫。
 
 ## 相关仓库
 

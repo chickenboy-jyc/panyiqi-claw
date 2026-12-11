@@ -8,7 +8,8 @@
   "scripts": {
     "test": "node --test",
     "demo": "node src/tiger/demo.js",
-    "gates": "node src/gates/runner.mjs examples/chain.txt"
+    "gates": "node src/gates/runner.mjs examples/chain.txt",
+    "mirror-check": "node scripts/mirror-check.mjs"
   },
   "engines": {
     "node": ">=20"
